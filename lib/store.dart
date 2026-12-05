@@ -1,19 +1,18 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_v2ray_client/flutter_v2ray.dart';
-import 'package:http/http.dart' as http;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'config.dart';
+import 'i18n.dart';
+import 'settings.dart';
+import 'subscription.dart';
 import 'wireguard.dart';
-
-/// Xray JSON for any supported link. Throws if the link is invalid.
-String configFor(String link) => isWireGuardLink(link)
-    ? wireGuardConfig(link)
-    : V2ray.parseFromURL(link).getFullConfiguration();
 
 /// Server host and port taken from an Xray config.
 (String, int)? endpointOf(String config) {
@@ -34,15 +33,43 @@ String configFor(String link) => isWireGuardLink(link)
   return (first, rest.isEmpty ? 'Server' : rest);
 }
 
+class Sub {
+  Sub(this.id, this.url);
+  final String id;
+  String url;
+  String name = 'Subscription';
+  bool customName = false;
+  int used = 0, total = 0, expire = 0, updated = 0;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'url': url,
+        'name': name,
+        'customName': customName,
+        'used': used,
+        'total': total,
+        'expire': expire,
+        'updated': updated,
+      };
+
+  static Sub fromJson(Map<String, dynamic> j) =>
+      Sub(j['id'] as String, j['url'] as String)
+        ..name = j['name'] as String? ?? 'Subscription'
+        ..customName = j['customName'] as bool? ?? false
+        ..used = j['used'] as int? ?? 0
+        ..total = j['total'] as int? ?? 0
+        ..expire = j['expire'] as int? ?? 0
+        ..updated = j['updated'] as int? ?? 0;
+}
+
 class Server {
-  Server(this.link, this.fromSub);
+  Server(this.link, [this.subId]);
   final String link;
-  final bool fromSub;
+  final String? subId;
   int? ping; // null = not tested, -1 = failed
 
-  String get config => configFor(link);
-
-  String get name {
+  late final String name = _name();
+  String _name() {
     if (isWireGuardLink(link)) return wireGuardName(link);
     try {
       final r = V2ray.parseFromURL(link).remark;
@@ -59,35 +86,36 @@ class AppStore extends ChangeNotifier {
   final status = ValueNotifier<V2RayStatus>(V2RayStatus());
   late final V2ray v2ray = V2ray(onStatusChanged: (s) => status.value = s);
 
+  Settings settings = Settings();
   List<Server> servers = [];
+  List<Sub> subs = [];
   int selected = 0;
-  String subUrl = '';
-  int used = 0, total = 0, expire = 0;
-  bool testing = false;
   bool connecting = false;
-  bool tcpPing = true;
-  late SharedPreferences _prefs;
+  bool testing = false;
+  final refreshing = <String>{};
+  SharedPreferences? _prefs;
+  final _queue = <Server>[];
+  Future<void>? _work;
 
   Server? get current =>
       selected >= 0 && selected < servers.length ? servers[selected] : null;
 
+  /// Subscription of the selected server, otherwise the first one.
+  Sub? get currentSub {
+    for (final s in subs) {
+      if (s.id == current?.subId) return s;
+    }
+    return subs.isEmpty ? null : subs.first;
+  }
+
   bool get connected => status.value.state == 'CONNECTED';
+  bool get active => status.value.state != 'DISCONNECTED';
 
   Future<void> init() async {
-    _prefs = await SharedPreferences.getInstance();
-    final raw = _prefs.getString('data');
-    if (raw != null) {
-      final d = jsonDecode(raw) as Map<String, dynamic>;
-      servers = (d['servers'] as List)
-          .map((e) => Server(e['link'] as String, e['sub'] as bool))
-          .toList();
-      selected = d['selected'] as int;
-      subUrl = d['subUrl'] as String;
-      used = d['used'] as int;
-      total = d['total'] as int;
-      expire = d['expire'] as int;
-      tcpPing = d['tcpPing'] as bool? ?? true;
-    }
+    final prefs = await SharedPreferences.getInstance();
+    _prefs = prefs;
+    final raw = prefs.getString('data');
+    if (raw != null) load(jsonDecode(raw) as Map<String, dynamic>);
     notifyListeners();
     await v2ray.initialize(
       notificationIconResourceType: 'mipmap',
@@ -95,24 +123,53 @@ class AppStore extends ChangeNotifier {
     );
     // Ask now, so this dialog never overlaps the VPN permission dialog.
     await Permission.notification.request();
+    if (settings.autoUpdateSubs) await refreshAll();
+    if (settings.autoConnect && !active && current != null) await toggle();
   }
 
-  Future<void> _save() async {
-    await _prefs.setString(
+  /// Reads saved data, including the format used before version 1.2.
+  void load(Map<String, dynamic> d) {
+    settings = Settings.fromJson(
+        d['settings'] as Map<String, dynamic>? ?? {'tcpPing': d['tcpPing']});
+    appLang = settings.lang;
+    subs = [
+      for (final s in d['subs'] as List? ?? [])
+        Sub.fromJson(s as Map<String, dynamic>)
+    ];
+    final oldUrl = d['subUrl'] as String? ?? '';
+    if (d['subs'] == null && oldUrl.isNotEmpty) {
+      subs = [
+        Sub('old', oldUrl)
+          ..name = subName(const {}, oldUrl)
+          ..used = d['used'] as int? ?? 0
+          ..total = d['total'] as int? ?? 0
+          ..expire = d['expire'] as int? ?? 0
+      ];
+    }
+    servers = [
+      for (final e in d['servers'] as List? ?? [])
+        Server(
+          e['link'] as String,
+          e['subId'] as String? ?? (e['sub'] == true ? 'old' : null),
+        )
+    ];
+    selected = d['selected'] as int? ?? 0;
+  }
+
+  Future<void> save() async {
+    appLang = settings.lang;
+    notifyListeners();
+    await _prefs?.setString(
       'data',
       jsonEncode({
+        'settings': settings.toJson(),
+        'subs': [for (final s in subs) s.toJson()],
         'servers': [
-          for (final s in servers) {'link': s.link, 'sub': s.fromSub}
+          for (final s in servers) {'link': s.link, 'subId': s.subId}
         ],
         'selected': selected,
-        'subUrl': subUrl,
-        'used': used,
-        'total': total,
-        'expire': expire,
-        'tcpPing': tcpPing,
       }),
     );
-    notifyListeners();
   }
 
   List<String> _validLinks(String text) {
@@ -127,73 +184,145 @@ class AppStore extends ChangeNotifier {
     return out;
   }
 
-  /// Accepts share links or a subscription URL. Returns a message for the user.
+  /// Accepts share links, a WireGuard config or a subscription URL.
   Future<String> add(String input) async {
     final text = input.trim();
     if (text.startsWith('http://') || text.startsWith('https://')) {
-      return loadSubscription(text);
+      final existing = subs.where((s) => s.url == text);
+      final sub = existing.isNotEmpty
+          ? existing.first
+          : Sub('${DateTime.now().microsecondsSinceEpoch}', text);
+      return refresh(sub);
     }
     final List<String> links;
     if (isWireGuardConf(text)) {
       try {
         links = [wireGuardConfToLink(text)];
       } catch (_) {
-        return 'WireGuard config မမှန်ပါ';
+        return tr('WireGuard config မမှန်ပါ', 'Invalid WireGuard config');
       }
     } else {
       links = _validLinks(text);
     }
-    if (links.isEmpty) return 'Key မမှန်ပါ';
-    for (final l in links) {
-      if (!servers.any((s) => s.link == l)) servers.add(Server(l, false));
-    }
-    await _save();
-    return 'Server ${links.length} ခု ထည့်ပြီးပါပြီ';
+    if (links.isEmpty) return tr('Key မမှန်ပါ', 'Invalid key');
+    final added = [
+      for (final l in links)
+        if (!servers.any((s) => s.link == l)) Server(l)
+    ];
+    servers.addAll(added);
+    await save();
+    if (settings.autoPing) unawaited(test(added));
+    return tr('Server ${links.length} ခု ထည့်ပြီးပါပြီ',
+        'Added ${links.length} server(s)');
   }
 
-  Future<String> loadSubscription(String url) async {
+  /// Downloads [sub] and replaces its servers. Adds it when new.
+  Future<String> refresh(Sub sub, {String? url}) async {
+    if (!refreshing.add(sub.id)) return tr('ခဏစောင့်ပါ', 'Please wait');
+    notifyListeners();
     try {
-      final res = await http.get(Uri.parse(url), headers: {
-        'User-Agent': 'SNVPN/1.0'
-      }).timeout(const Duration(seconds: 20));
-      if (res.statusCode != 200) return 'Subscription error ${res.statusCode}';
-
-      var body = res.body.trim();
-      if (!body.contains('://')) {
-        body = utf8.decode(base64.decode(base64.normalize(
-          body.replaceAll(RegExp(r'\s'), ''),
-        )));
+      final target = url ?? sub.url;
+      final result = await fetchSubscription(target,
+          proxyPort: connected ? settings.socksPort + 1 : null);
+      final links = _validLinks(result.body).toSet();
+      if (links.isEmpty) {
+        return tr('Subscription ထဲမှာ server မတွေ့ပါ',
+            'No servers in this subscription');
       }
-      final links = _validLinks(body);
-      if (links.isEmpty) return 'Subscription ထဲမှာ server မတွေ့ပါ';
-
-      final previous = current?.link;
-      servers = [
-        ...servers.where((s) => !s.fromSub),
-        ...links.map((l) => Server(l, true)),
+      final selectedLink = current?.link;
+      final old = {
+        for (final s in servers)
+          if (s.subId == sub.id) s.link: s.ping
+      };
+      final fresh = [
+        for (final l in links) Server(l, sub.id)..ping = old[l]
       ];
-      final i = servers.indexWhere((s) => s.link == previous);
-      selected = i < 0 ? 0 : i;
-      subUrl = url;
+      final at = servers.indexWhere((s) => s.subId == sub.id);
+      servers.removeWhere((s) => s.subId == sub.id);
+      servers.insertAll(at < 0 ? servers.length : at, fresh);
+      _reselect(selectedLink);
 
-      final info = <String, int>{};
-      for (final part
-          in (res.headers['subscription-userinfo'] ?? '').split(';')) {
-        final kv = part.split('=');
-        if (kv.length == 2) info[kv[0].trim()] = int.tryParse(kv[1].trim()) ?? 0;
+      final info = userInfo(result.headers['subscription-userinfo']);
+      sub
+        ..url = target
+        ..used = (info['upload'] ?? 0) + (info['download'] ?? 0)
+        ..total = info['total'] ?? 0
+        ..expire = info['expire'] ?? 0
+        ..updated = DateTime.now().millisecondsSinceEpoch;
+      if (!sub.customName) sub.name = subName(result.headers, target);
+      if (!subs.contains(sub)) subs.add(sub);
+      await save();
+      if (settings.autoPing) {
+        unawaited(test(fresh.where((s) => s.ping == null).toList()));
       }
-      used = (info['upload'] ?? 0) + (info['download'] ?? 0);
-      total = info['total'] ?? 0;
-      expire = info['expire'] ?? 0;
-
-      await _save();
-      return 'Server ${links.length} ခု ရပါပြီ';
-    } catch (_) {
-      return 'Subscription ယူလို့ မရပါ';
+      return tr('Server ${links.length} ခု ရပါပြီ',
+          'Got ${links.length} server(s)');
+    } catch (e) {
+      final hint = connected
+          ? ''
+          : tr('\nVPN ချိတ်ပြီး ပြန်စမ်းကြည့်ပါ',
+              '\nTry again with the VPN connected');
+      return '${tr('Subscription ယူလို့ မရပါ', 'Could not load subscription')}: $e$hint';
+    } finally {
+      refreshing.remove(sub.id);
+      notifyListeners();
     }
   }
 
-  bool get active => status.value.state != 'DISCONNECTED';
+  Future<void> refreshAll() async {
+    for (final s in List<Sub>.of(subs)) {
+      await refresh(s);
+    }
+  }
+
+  void _reselect(String? link) {
+    final i = servers.indexWhere((s) => s.link == link);
+    selected = i < 0 ? 0 : i;
+  }
+
+  Future<String> editSub(Sub sub, String name, String url) async {
+    if (name.isNotEmpty && name != sub.name) {
+      sub
+        ..name = name
+        ..customName = true;
+      await save();
+    }
+    if (url.isNotEmpty && url != sub.url) return refresh(sub, url: url);
+    return tr('သိမ်းပြီးပါပြီ', 'Saved');
+  }
+
+  Future<void> removeSub(Sub sub) async {
+    final link = current?.link;
+    final losesCurrent = current?.subId == sub.id;
+    if (losesCurrent && active) await v2ray.stopV2Ray();
+    servers.removeWhere((s) => s.subId == sub.id);
+    subs.remove(sub);
+    _reselect(link);
+    await save();
+  }
+
+  Future<void> removeServer(Server server) async {
+    final link = current?.link;
+    if (identical(server, current) && active) await v2ray.stopV2Ray();
+    servers.remove(server);
+    _reselect(link);
+    await save();
+  }
+
+  Future<String> editServer(Server server, String link) async {
+    final text = link.trim();
+    try {
+      configFor(text);
+    } catch (_) {
+      return tr('Key မမှန်ပါ', 'Invalid key');
+    }
+    final i = servers.indexOf(server);
+    if (i < 0) return tr('Server မရှိတော့ပါ', 'Server no longer exists');
+    servers[i] = Server(text, server.subId);
+    await save();
+    if (settings.autoPing) unawaited(test([servers[i]]));
+    return tr('သိမ်းပြီးပါပြီ', 'Saved');
+  }
 
   /// Connect or disconnect. Returns an error message, or null.
   Future<String?> toggle() async {
@@ -206,17 +335,18 @@ class AppStore extends ChangeNotifier {
   }
 
   /// Selects a server; reconnects to it when the VPN is already on.
-  Future<String?> select(int index) async {
-    if (connecting || index == selected) return null;
+  Future<String?> select(Server server) async {
+    final index = servers.indexOf(server);
+    if (connecting || index < 0 || index == selected) return null;
     final wasOn = active;
     selected = index;
-    await _save();
+    await save();
     return wasOn ? _connect(restart: true) : null;
   }
 
   Future<String?> _connect({required bool restart}) async {
     final server = current;
-    if (server == null) return 'Key အရင်ထည့်ပါ';
+    if (server == null) return tr('Key အရင်ထည့်ပါ', 'Add a key first');
     connecting = true;
     notifyListeners();
     try {
@@ -228,50 +358,29 @@ class AppStore extends ChangeNotifier {
         }
         await Future<void>.delayed(const Duration(milliseconds: 700));
       }
-      if (!await v2ray.requestPermission()) return 'VPN ခွင့်ပြုချက် လိုပါတယ်';
+      if (!await v2ray.requestPermission()) {
+        return tr('VPN ခွင့်ပြုချက် လိုပါတယ်', 'VPN permission is required');
+      }
       await v2ray.startV2Ray(
         remark: server.name,
-        config: server.config,
+        config: applySettings(configFor(server.link), settings),
+        blockedApps: settings.bypassApps,
         proxyOnly: false,
         notificationDisconnectButtonName: 'DISCONNECT',
       );
       return null;
     } on PlatformException catch (e) {
       if (e.code == 'ALREADY_ACTIVE') {
-        return 'App ကို အပြီးပိတ်ပြီး ပြန်ဖွင့်ပါ';
+        return tr('App ကို အပြီးပိတ်ပြီး ပြန်ဖွင့်ပါ',
+            'Close the app completely and reopen it');
       }
-      return 'ချိတ်လို့ မရပါ: ${e.message}';
+      return '${tr('ချိတ်လို့ မရပါ', 'Could not connect')}: ${e.message}';
     } catch (e) {
-      return 'ချိတ်လို့ မရပါ: $e';
+      return '${tr('ချိတ်လို့ မရပါ', 'Could not connect')}: $e';
     } finally {
       connecting = false;
       notifyListeners();
     }
-  }
-
-  Future<void> remove(int index) async {
-    final keep = current?.link;
-    servers.removeAt(index);
-    final i = servers.indexWhere((s) => s.link == keep);
-    selected = i < 0 ? 0 : i;
-    await _save();
-  }
-
-  Future<void> clear() async {
-    await v2ray.stopV2Ray();
-    servers = [];
-    selected = 0;
-    subUrl = '';
-    used = total = expire = 0;
-    await _save();
-  }
-
-  Future<void> setTcpPing(bool value) async {
-    tcpPing = value;
-    for (final s in servers) {
-      s.ping = null;
-    }
-    await _save();
   }
 
   /// Time to open a TCP connection. The app is excluded from its own VPN,
@@ -282,9 +391,11 @@ class AppStore extends ChangeNotifier {
       return null;
     }
     try {
-      final end = endpointOf(server.config);
+      final end = endpointOf(configFor(server.link));
       if (end == null) return null;
-      final ip = (await InternetAddress.lookup(end.$1)).first;
+      final ip = (await InternetAddress.lookup(end.$1)
+              .timeout(const Duration(seconds: 3)))
+          .first;
       final watch = Stopwatch()..start();
       final socket = await Socket.connect(ip, end.$2,
           timeout: const Duration(seconds: 3));
@@ -298,39 +409,63 @@ class AppStore extends ChangeNotifier {
 
   Future<void> _measure(Server s) async {
     try {
-      s.ping = (tcpPing ? await _tcpDelay(s) : null) ??
-          await v2ray.getServerDelay(config: s.config);
+      s.ping = (settings.tcpPing ? await _tcpDelay(s) : null) ??
+          await v2ray.getServerDelay(
+            config: applySettings(configFor(s.link), settings),
+            url: settings.testUrl,
+          );
     } catch (_) {
       s.ping = -1;
     }
     notifyListeners();
   }
 
-  Future<void> testAll() async {
-    if (testing || servers.isEmpty) return;
-    testing = true;
-    for (final s in servers) {
+  /// Pings the given servers, a few at a time.
+  Future<void> test(List<Server> list) {
+    if (list.isEmpty) return _work ?? Future<void>.value();
+    for (final s in list) {
       s.ping = null;
+      if (!_queue.contains(s)) _queue.add(s);
     }
+    return _work ??= _drain();
+  }
+
+  Future<void> _drain() async {
+    testing = true;
     notifyListeners();
-    final list = List<Server>.of(servers);
-    if (tcpPing) {
-      await Future.wait(list.map(_measure));
-    } else {
-      for (final s in list) {
-        await _measure(s);
-      }
+    while (_queue.isNotEmpty) {
+      final n = _queue.length < 8 ? _queue.length : 8;
+      final batch = _queue.sublist(0, n);
+      _queue.removeRange(0, n);
+      await Future.wait(batch.map(_measure));
     }
     testing = false;
+    _work = null;
     notifyListeners();
   }
 
   Future<String?> pickFastest() async {
-    if (testing) return null;
-    await testAll();
+    await test(List<Server>.of(servers));
     final ok = servers.where((s) => (s.ping ?? -1) > 0).toList()
       ..sort((a, b) => a.ping!.compareTo(b.ping!));
-    if (ok.isEmpty) return 'Ping ရတဲ့ server မရှိပါ';
-    return select(servers.indexOf(ok.first));
+    if (ok.isEmpty) {
+      return tr('Ping ရတဲ့ server မရှိပါ', 'No server answered the ping');
+    }
+    return select(ok.first);
+  }
+
+  Future<void> resetSettings() async {
+    settings = Settings()
+      ..lang = settings.lang
+      ..theme = settings.theme;
+    await save();
+  }
+
+  Future<void> clear() async {
+    if (active) await v2ray.stopV2Ray();
+    servers = [];
+    subs = [];
+    selected = 0;
+    await save();
   }
 }

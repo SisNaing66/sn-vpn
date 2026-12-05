@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../i18n.dart';
 import '../store.dart';
 import 'add_sheet.dart';
 import 'home_tab.dart';
@@ -15,8 +16,33 @@ class Shell extends StatefulWidget {
   State<Shell> createState() => _ShellState();
 }
 
-class _ShellState extends State<Shell> {
+class _ShellState extends State<Shell> with WidgetsBindingObserver {
   int tab = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Keeps data use and expiry current when the user returns to the app.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final store = widget.store;
+    if (state != AppLifecycleState.resumed || !store.settings.autoUpdateSubs) {
+      return;
+    }
+    final old = DateTime.now().millisecondsSinceEpoch - 10 * 60 * 1000;
+    for (final sub in store.subs.where((s) => s.updated < old).toList()) {
+      store.refresh(sub);
+    }
+  }
 
   static const titles = ['SN VPN', 'Servers', 'Settings'];
 
@@ -26,7 +52,10 @@ class _ShellState extends State<Shell> {
     return Scaffold(
       body: Stack(
         children: [
-          const Positioned(top: -140, left: -120, child: _Glow(violet)),
+          Positioned(
+              top: -140,
+              left: -120,
+              child: _Glow(context.isDark ? violet : blue)),
           const Positioned(top: 220, right: -190, child: _Glow(cyan)),
           SafeArea(
             bottom: false,
@@ -38,7 +67,8 @@ class _ShellState extends State<Shell> {
                     children: [
                       Expanded(
                         child: ShaderMask(
-                          shaderCallback: (r) => brand.createShader(r),
+                          shaderCallback: (r) =>
+                            (context.isDark ? brand : sky).createShader(r),
                           child: Align(
                             alignment: Alignment.centerLeft,
                             child: Text(
@@ -53,7 +83,7 @@ class _ShellState extends State<Shell> {
                         ),
                       ),
                       IconButton.filledTonal(
-                        tooltip: 'Key ထည့်ရန်',
+                        tooltip: tr('Key ထည့်ရန်', 'Add key'),
                         icon: const Icon(Icons.add_rounded),
                         onPressed: () => showAddSheet(context, store),
                       ),
@@ -78,14 +108,16 @@ class _ShellState extends State<Shell> {
         ],
       ),
       bottomNavigationBar: NavigationBar(
-        backgroundColor: const Color(0xFF0F1226),
-        indicatorColor: violet.withValues(alpha: 0.35),
+        backgroundColor:
+            context.isDark ? const Color(0xFF0F1226) : Colors.white,
+        indicatorColor: (context.isDark ? violet : blue)
+            .withValues(alpha: context.isDark ? 0.35 : 0.15),
         selectedIndex: tab,
         onDestinationSelected: (i) => setState(() => tab = i),
         destinations: const [
           NavigationDestination(
               icon: Icon(Icons.shield_outlined),
-              selectedIcon: Icon(Icons.shield),
+              selectedIcon: Icon(Icons.shield_rounded),
               label: 'Home'),
           NavigationDestination(icon: Icon(Icons.public), label: 'Servers'),
           NavigationDestination(icon: Icon(Icons.tune), label: 'Settings'),

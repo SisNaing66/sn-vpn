@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../i18n.dart';
 import '../store.dart';
 import 'connect_button.dart';
 import 'theme.dart';
+import 'usage_card.dart';
 
 class HomeTab extends StatelessWidget {
   const HomeTab(this.store, {super.key, required this.openServers});
@@ -15,13 +17,15 @@ class HomeTab extends StatelessWidget {
     final on = store.connected && !store.connecting;
     final busy = !on && (store.connecting || store.active);
     final server = store.current;
-    final (flag, name) =
-        server == null ? ('', 'Server မရှိသေးပါ') : splitFlag(server.name);
+    final sub = store.currentSub;
+    final (flag, name) = server == null
+        ? ('', tr('Server မရှိသေးပါ', 'No server yet'))
+        : splitFlag(server.name);
     final color = on
-        ? mint
+        ? context.good
         : busy
-            ? amber
-            : muted;
+            ? context.warn
+            : context.muted;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
@@ -35,10 +39,10 @@ class HomeTab extends StatelessWidget {
             ),
             child: Text(
               on
-                  ? '● ချိတ်ဆက်ပြီး'
+                  ? '● ${tr('ချိတ်ဆက်ပြီး', 'Connected')}'
                   : busy
-                      ? '● ချိတ်နေပါတယ်'
-                      : '● မချိတ်ရသေးပါ',
+                      ? '● ${tr('ချိတ်နေပါတယ်', 'Connecting')}'
+                      : '● ${tr('မချိတ်ရသေးပါ', 'Not connected')}',
               style: TextStyle(color: color, height: 1.8),
             ),
           ),
@@ -83,15 +87,16 @@ class HomeTab extends StatelessWidget {
                             fontSize: 17, fontWeight: FontWeight.w600)),
                     if (server != null)
                       Text(server.protocol,
-                          style:
-                              const TextStyle(color: muted, fontSize: 12)),
+                          style: TextStyle(
+                              color: context.muted, fontSize: 12)),
                   ],
                 ),
               ),
               if (server?.ping != null && server!.ping! > 0)
                 Text('${server.ping} ms',
-                    style: TextStyle(color: pingColor(server.ping!))),
-              const Icon(Icons.chevron_right_rounded, color: muted),
+                    style:
+                        TextStyle(color: context.pingColor(server.ping!))),
+              Icon(Icons.chevron_right_rounded, color: context.muted),
             ],
           ),
         ),
@@ -99,27 +104,26 @@ class HomeTab extends StatelessWidget {
         Glass(
           child: Row(
             children: [
-              speed(Icons.south_rounded, mint, 'Download',
+              speed(context, Icons.south_rounded, context.good, 'Download',
                   on ? s.downloadSpeed : 0),
-              Container(
-                  width: 1,
-                  height: 40,
-                  color: Colors.white.withValues(alpha: 0.1)),
+              Container(width: 1, height: 40, color: context.soft),
               const SizedBox(width: 16),
-              speed(Icons.north_rounded, violet, 'Upload',
+              speed(context, Icons.north_rounded, violet, 'Upload',
                   on ? s.uploadSpeed : 0),
             ],
           ),
         ),
-        if (store.total > 0 || store.expire > 0) ...[
+        if (sub != null) ...[
           const SizedBox(height: 12),
-          usage(),
+          UsageCard(store, sub),
         ],
       ],
     );
   }
 
-  Widget speed(IconData icon, Color color, String label, int value) => Expanded(
+  Widget speed(BuildContext context, IconData icon, Color color, String label,
+          int value) =>
+      Expanded(
         child: Row(
           children: [
             Icon(icon, color: color),
@@ -129,7 +133,7 @@ class HomeTab extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(label,
-                      style: const TextStyle(color: muted, fontSize: 12)),
+                      style: TextStyle(color: context.muted, fontSize: 12)),
                   FittedBox(
                     child: Text('${size(value)}/s',
                         style: const TextStyle(
@@ -141,44 +145,4 @@ class HomeTab extends StatelessWidget {
           ],
         ),
       );
-
-  Widget usage() {
-    final left = store.expire > 0
-        ? DateTime.fromMillisecondsSinceEpoch(store.expire * 1000)
-            .difference(DateTime.now())
-        : null;
-    return Glass(
-      child: Column(
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                    '${size(store.used)} / ${store.total > 0 ? size(store.total) : '∞'}',
-                    style: const TextStyle(fontWeight: FontWeight.w600)),
-              ),
-              if (left != null)
-                Text(
-                    left.isNegative
-                        ? 'သက်တမ်းကုန်ပါပြီ'
-                        : '${left.inDays} ရက် ကျန်',
-                    style: TextStyle(
-                        color: left.inDays < 3 ? rose : muted, height: 1.8)),
-            ],
-          ),
-          if (store.total > 0) ...[
-            const SizedBox(height: 10),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(6),
-              child: LinearProgressIndicator(
-                minHeight: 8,
-                value: (store.used / store.total).clamp(0.0, 1.0),
-                backgroundColor: Colors.white.withValues(alpha: 0.08),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
 }

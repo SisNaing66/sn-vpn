@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import '../i18n.dart';
 import '../store.dart';
 import 'theme.dart';
 
@@ -45,7 +46,7 @@ class _AddSheetState extends State<_AddSheet> {
           onTap: onTap,
           child: Column(
             children: [
-              Icon(icon, size: 34, color: cyan),
+              Icon(icon, size: 34, color: context.accent),
               const SizedBox(height: 8),
               Text(label),
             ],
@@ -90,7 +91,9 @@ class _AddSheetState extends State<_AddSheet> {
             onPressed: busy ? null : () => add(input.text),
             style: FilledButton.styleFrom(
                 minimumSize: const Size(double.infinity, 52)),
-            child: Text(busy ? 'ခဏစောင့်ပါ...' : 'ထည့်မယ်'),
+            child: Text(busy
+                ? tr('ခဏစောင့်ပါ...', 'Please wait...')
+                : tr('ထည့်မယ်', 'Add')),
           ),
         ],
       ),

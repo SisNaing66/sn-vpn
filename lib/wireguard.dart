@@ -141,6 +141,7 @@ String wireGuardConfig(String link) {
         },
       },
       {'tag': 'direct', 'protocol': 'freedom'},
+      {'tag': 'blackhole', 'protocol': 'blackhole'},
     ],
     'dns': {
       'servers': ['1.1.1.1', '8.8.8.8']

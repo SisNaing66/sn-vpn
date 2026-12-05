@@ -17,10 +17,19 @@ class SnVpnApp extends StatelessWidget {
   final AppStore store;
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-        title: 'SN VPN',
-        debugShowCheckedModeBanner: false,
-        theme: appTheme(),
-        home: Shell(store),
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: store,
+        builder: (context, _) => MaterialApp(
+          title: 'SN VPN',
+          debugShowCheckedModeBanner: false,
+          theme: appTheme(Brightness.light),
+          darkTheme: appTheme(Brightness.dark),
+          themeMode: switch (store.settings.theme) {
+            'light' => ThemeMode.light,
+            'dark' => ThemeMode.dark,
+            _ => ThemeMode.system,
+          },
+          home: Shell(store),
+        ),
       );
 }

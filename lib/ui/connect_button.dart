@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../i18n.dart';
 import 'theme.dart';
 
 class ConnectButton extends StatefulWidget {
@@ -50,7 +51,7 @@ class _ConnectButtonState extends State<ConnectButton>
     final on = widget.on;
     return Semantics(
       button: true,
-      label: 'ချိတ်ဆက် / ဖြုတ်',
+      label: tr('ချိတ်ဆက် / ဖြုတ်', 'Connect or disconnect'),
       child: GestureDetector(
         onTap: widget.onTap,
         child: SizedBox(
@@ -59,7 +60,7 @@ class _ConnectButtonState extends State<ConnectButton>
           child: AnimatedBuilder(
             animation: spin,
             builder: (context, child) => CustomPaint(
-              painter: _Ring(spin.value, on, widget.busy),
+              painter: _Ring(spin.value, on, widget.busy, context.isDark),
               child: child,
             ),
             child: Center(
@@ -69,10 +70,18 @@ class _ConnectButtonState extends State<ConnectButton>
                 height: 164,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  gradient: on ? online : brand,
+                  gradient: context.isDark
+                      ? (on ? online : brand)
+                      : (on ? grass : sky),
+                  border: context.isDark
+                      ? null
+                      : Border.all(color: Colors.white, width: 8),
                   boxShadow: [
                     BoxShadow(
-                      color: (on ? mint : violet).withValues(alpha: 0.55),
+                      color: (context.isDark
+                              ? (on ? mint : violet)
+                              : (on ? const Color(0xFF0FAE74) : blue))
+                          .withValues(alpha: context.isDark ? 0.55 : 0.35),
                       blurRadius: on ? 60 : 38,
                       spreadRadius: on ? 6 : 0,
                     ),
@@ -83,7 +92,9 @@ class _ConnectButtonState extends State<ConnectButton>
                   children: [
                     Icon(Icons.power_settings_new_rounded,
                         size: 62,
-                        color: on ? const Color(0xFF04231A) : Colors.white),
+                        color: on && context.isDark
+                            ? const Color(0xFF04231A)
+                            : Colors.white),
                     const SizedBox(height: 4),
                     Text(
                       widget.busy
@@ -94,7 +105,9 @@ class _ConnectButtonState extends State<ConnectButton>
                       style: TextStyle(
                         fontWeight: FontWeight.w700,
                         letterSpacing: 3,
-                        color: on ? const Color(0xFF04231A) : Colors.white,
+                        color: on && context.isDark
+                            ? const Color(0xFF04231A)
+                            : Colors.white,
                       ),
                     ),
                   ],
@@ -109,15 +122,17 @@ class _ConnectButtonState extends State<ConnectButton>
 }
 
 class _Ring extends CustomPainter {
-  _Ring(this.t, this.on, this.busy);
+  _Ring(this.t, this.on, this.busy, this.dark);
   final double t;
-  final bool on, busy;
+  final bool on, busy, dark;
 
   @override
   void paint(Canvas canvas, Size s) {
     final c = s.center(Offset.zero);
     final r = s.width / 2 - 6;
-    final color = on ? mint : cyan;
+    final color = on
+        ? (dark ? mint : const Color(0xFF0FAE74))
+        : (dark ? cyan : blue);
 
     // Tick marks around the button.
     final tick = Paint()
@@ -126,8 +141,9 @@ class _Ring extends CustomPainter {
     for (var i = 0; i < 60; i++) {
       final a = i / 60 * 2 * math.pi;
       final lit = (on || busy) && ((i / 60 - t) % 1) > 0.75;
-      tick.color =
-          lit ? color : Colors.white.withValues(alpha: on ? 0.22 : 0.1);
+      tick.color = lit
+          ? color
+          : (dark ? Colors.white : blue).withValues(alpha: on ? 0.22 : 0.14);
       final d = Offset(math.cos(a), math.sin(a));
       canvas.drawLine(c + d * (r - 8), c + d * r, tick);
     }
@@ -145,5 +161,5 @@ class _Ring extends CustomPainter {
 
   @override
   bool shouldRepaint(_Ring old) =>
-      old.t != t || old.on != on || old.busy != busy;
+      old.t != t || old.on != on || old.busy != busy || old.dark != dark;
 }
