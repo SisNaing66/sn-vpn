@@ -162,11 +162,6 @@ class SettingsTab extends StatelessWidget {
               {'auto': 'Auto', 'ipv4': 'IPv4', 'ipv6': 'IPv6'},
               (v) => s.ipType = v,
               tunnel: true),
-          toggle(context, tr('DNS ကို VPN ဖြတ်', 'DNS through VPN'), s.proxyDns,
-              (v) => s.proxyDns = v,
-              tunnel: true,
-              hint: tr('Website မပွင့်ရင် ပိတ်ကြည့်ပါ',
-                  'Turn off if websites do not open')),
           link(
               context,
               Icons.dns_outlined,
