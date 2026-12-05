@@ -26,6 +26,11 @@ jobs:
           sed -i '/<application/i\    <uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>' $m
           printf '\nandroid {\n    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n}\n' >> android/app/build.gradle.kts
           cp -r icons/res/. android/app/src/main/res/
+          # open_filex asks for media access that installing our own APK doesn't need.
+          sed -i 's|<manifest |<manifest xmlns:tools="http://schemas.android.com/tools" |' $m
+          for p in READ_EXTERNAL_STORAGE READ_MEDIA_IMAGES READ_MEDIA_VIDEO READ_MEDIA_AUDIO; do
+            sed -i "/<application/i\    <uses-permission android:name=\"android.permission.$p\" tools:node=\"remove\"/>" $m
+          done
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - run: flutter test
