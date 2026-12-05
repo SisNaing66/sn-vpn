@@ -1,9 +1,18 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_v2ray_client/flutter_v2ray.dart';
 import 'package:http/http.dart' as http;
+import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'wireguard.dart';
+
+/// Xray JSON for any supported link. Throws if the link is invalid.
+String configFor(String link) => isWireGuardLink(link)
+    ? wireGuardConfig(link)
+    : V2ray.parseFromURL(link).getFullConfiguration();
 
 class Server {
   Server(this.link, this.fromSub);
@@ -11,10 +20,12 @@ class Server {
   final bool fromSub;
   int? ping; // null = not tested, -1 = failed
 
-  V2RayURL get parsed => V2ray.parseFromURL(link);
+  String get config => configFor(link);
+
   String get name {
+    if (isWireGuardLink(link)) return wireGuardName(link);
     try {
-      final r = parsed.remark;
+      final r = V2ray.parseFromURL(link).remark;
       return r.isEmpty ? 'Server' : r;
     } catch (_) {
       return 'Server';
@@ -33,6 +44,7 @@ class AppStore extends ChangeNotifier {
   String subUrl = '';
   int used = 0, total = 0, expire = 0;
   bool testing = false;
+  bool connecting = false;
   late SharedPreferences _prefs;
 
   Server? get current =>
@@ -59,6 +71,8 @@ class AppStore extends ChangeNotifier {
       notificationIconResourceType: 'mipmap',
       notificationIconResourceName: 'ic_launcher',
     );
+    // Ask now, so this dialog never overlaps the VPN permission dialog.
+    await Permission.notification.request();
   }
 
   Future<void> _save() async {
@@ -83,7 +97,7 @@ class AppStore extends ChangeNotifier {
     for (final line in text.split(RegExp(r'\s+'))) {
       if (!line.contains('://')) continue;
       try {
-        V2ray.parseFromURL(line);
+        configFor(line);
         out.add(line);
       } catch (_) {}
     }
@@ -96,7 +110,16 @@ class AppStore extends ChangeNotifier {
     if (text.startsWith('http://') || text.startsWith('https://')) {
       return loadSubscription(text);
     }
-    final links = _validLinks(text);
+    final List<String> links;
+    if (isWireGuardConf(text)) {
+      try {
+        links = [wireGuardConfToLink(text)];
+      } catch (_) {
+        return 'WireGuard config မမှန်ပါ';
+      }
+    } else {
+      links = _validLinks(text);
+    }
     if (links.isEmpty) return 'Key မမှန်ပါ';
     for (final l in links) {
       if (!servers.any((s) => s.link == l)) servers.add(Server(l, false));
@@ -154,17 +177,28 @@ class AppStore extends ChangeNotifier {
     }
     final server = current;
     if (server == null) return 'Key အရင်ထည့်ပါ';
+    if (connecting) return null; // ignore repeated taps
+    connecting = true;
+    notifyListeners();
     try {
       if (!await v2ray.requestPermission()) return 'VPN ခွင့်ပြုချက် လိုပါတယ်';
       await v2ray.startV2Ray(
         remark: server.name,
-        config: server.parsed.getFullConfiguration(),
+        config: server.config,
         proxyOnly: false,
         notificationDisconnectButtonName: 'DISCONNECT',
       );
       return null;
+    } on PlatformException catch (e) {
+      if (e.code == 'ALREADY_ACTIVE') {
+        return 'App ကို အပြီးပိတ်ပြီး ပြန်ဖွင့်ပါ';
+      }
+      return 'ချိတ်လို့ မရပါ: ${e.message}';
     } catch (e) {
       return 'ချိတ်လို့ မရပါ: $e';
+    } finally {
+      connecting = false;
+      notifyListeners();
     }
   }
 
@@ -201,7 +235,7 @@ class AppStore extends ChangeNotifier {
     for (final s in list) {
       try {
         s.ping = await v2ray.getServerDelay(
-          config: s.parsed.getFullConfiguration(),
+          config: s.config,
         );
       } catch (_) {
         s.ping = -1;

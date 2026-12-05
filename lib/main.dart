@@ -89,7 +89,8 @@ class HomePage extends StatelessWidget {
           builder: (context, _) {
             final s = store.status.value;
             final on = store.connected;
-            final busy = !on && s.state != 'DISCONNECTED';
+            final busy =
+                !on && (store.connecting || s.state != 'DISCONNECTED');
             return ListView(
               padding: const EdgeInsets.all(20),
               children: [
@@ -337,8 +338,10 @@ class _AddPageState extends State<AddPage> {
           const SizedBox(height: 24),
           TextField(
             controller: input,
+            minLines: 1,
+            maxLines: 8,
             decoration: const InputDecoration(
-                labelText: 'Subscription link / key',
+                labelText: 'Subscription link / key / WireGuard config',
                 border: OutlineInputBorder()),
           ),
           const SizedBox(height: 12),
@@ -420,7 +423,7 @@ class SettingsPage extends StatelessWidget {
               },
             ),
             const ListTile(
-                title: Text('SN VPN'), subtitle: Text('Version 1.0.0')),
+                title: Text('SN VPN'), subtitle: Text('Version 1.0.1')),
           ],
         ),
       ),
