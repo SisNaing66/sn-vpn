@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +14,25 @@ import 'wireguard.dart';
 String configFor(String link) => isWireGuardLink(link)
     ? wireGuardConfig(link)
     : V2ray.parseFromURL(link).getFullConfiguration();
+
+/// Server host and port taken from an Xray config.
+(String, int)? endpointOf(String config) {
+  final settings = (jsonDecode(config) as Map)['outbounds'][0]['settings'];
+  if (settings is! Map) return null;
+  final list = settings['vnext'] ?? settings['servers'];
+  final first = list is List && list.isNotEmpty ? list.first : settings;
+  final host = first['address'];
+  final port = int.tryParse('${first['port']}');
+  return host is String && port != null ? (host, port) : null;
+}
+
+/// Splits "Singapore 🇸🇬" into the flag and the plain name.
+(String, String) splitFlag(String name) {
+  final flag = RegExp(r'[\u{1F1E6}-\u{1F1FF}]{2}', unicode: true);
+  final first = flag.firstMatch(name)?.group(0) ?? '';
+  final rest = name.replaceAll(flag, '').trim();
+  return (first, rest.isEmpty ? 'Server' : rest);
+}
 
 class Server {
   Server(this.link, this.fromSub);
@@ -45,6 +65,7 @@ class AppStore extends ChangeNotifier {
   int used = 0, total = 0, expire = 0;
   bool testing = false;
   bool connecting = false;
+  bool tcpPing = true;
   late SharedPreferences _prefs;
 
   Server? get current =>
@@ -65,6 +86,7 @@ class AppStore extends ChangeNotifier {
       used = d['used'] as int;
       total = d['total'] as int;
       expire = d['expire'] as int;
+      tcpPing = d['tcpPing'] as bool? ?? true;
     }
     notifyListeners();
     await v2ray.initialize(
@@ -87,6 +109,7 @@ class AppStore extends ChangeNotifier {
         'used': used,
         'total': total,
         'expire': expire,
+        'tcpPing': tcpPing,
       }),
     );
     notifyListeners();
@@ -170,17 +193,41 @@ class AppStore extends ChangeNotifier {
     }
   }
 
+  bool get active => status.value.state != 'DISCONNECTED';
+
+  /// Connect or disconnect. Returns an error message, or null.
   Future<String?> toggle() async {
-    if (status.value.state != 'DISCONNECTED') {
+    if (connecting) return null; // ignore repeated taps
+    if (active) {
       await v2ray.stopV2Ray();
       return null;
     }
+    return _connect(restart: false);
+  }
+
+  /// Selects a server; reconnects to it when the VPN is already on.
+  Future<String?> select(int index) async {
+    if (connecting || index == selected) return null;
+    final wasOn = active;
+    selected = index;
+    await _save();
+    return wasOn ? _connect(restart: true) : null;
+  }
+
+  Future<String?> _connect({required bool restart}) async {
     final server = current;
     if (server == null) return 'Key အရင်ထည့်ပါ';
-    if (connecting) return null; // ignore repeated taps
     connecting = true;
     notifyListeners();
     try {
+      if (restart) {
+        await v2ray.stopV2Ray();
+        // Starting before the old service has fully stopped does nothing.
+        for (var i = 0; i < 40 && active; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 700));
+      }
       if (!await v2ray.requestPermission()) return 'VPN ခွင့်ပြုချက် လိုပါတယ်';
       await v2ray.startV2Ray(
         remark: server.name,
@@ -202,14 +249,6 @@ class AppStore extends ChangeNotifier {
     }
   }
 
-  Future<void> select(int index) async {
-    final wasOn = status.value.state != 'DISCONNECTED';
-    if (wasOn) await v2ray.stopV2Ray();
-    selected = index;
-    await _save();
-    if (wasOn) await toggle();
-  }
-
   Future<void> remove(int index) async {
     final keep = current?.link;
     servers.removeAt(index);
@@ -227,29 +266,71 @@ class AppStore extends ChangeNotifier {
     await _save();
   }
 
-  Future<void> pickFastest() async {
+  Future<void> setTcpPing(bool value) async {
+    tcpPing = value;
+    for (final s in servers) {
+      s.ping = null;
+    }
+    await _save();
+  }
+
+  /// Time to open a TCP connection. The app is excluded from its own VPN,
+  /// so this is measured directly even while connected.
+  Future<int?> _tcpDelay(Server server) async {
+    // UDP protocols can't be measured this way.
+    if (isWireGuardLink(server.link) || server.link.startsWith('hy')) {
+      return null;
+    }
+    try {
+      final end = endpointOf(server.config);
+      if (end == null) return null;
+      final ip = (await InternetAddress.lookup(end.$1)).first;
+      final watch = Stopwatch()..start();
+      final socket = await Socket.connect(ip, end.$2,
+          timeout: const Duration(seconds: 3));
+      final ms = watch.elapsedMilliseconds;
+      socket.destroy();
+      return ms < 1 ? 1 : ms;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _measure(Server s) async {
+    try {
+      s.ping = (tcpPing ? await _tcpDelay(s) : null) ??
+          await v2ray.getServerDelay(config: s.config);
+    } catch (_) {
+      s.ping = -1;
+    }
+    notifyListeners();
+  }
+
+  Future<void> testAll() async {
     if (testing || servers.isEmpty) return;
     testing = true;
+    for (final s in servers) {
+      s.ping = null;
+    }
     notifyListeners();
     final list = List<Server>.of(servers);
-    for (final s in list) {
-      try {
-        s.ping = await v2ray.getServerDelay(
-          config: s.config,
-        );
-      } catch (_) {
-        s.ping = -1;
+    if (tcpPing) {
+      await Future.wait(list.map(_measure));
+    } else {
+      for (final s in list) {
+        await _measure(s);
       }
-      notifyListeners();
     }
     testing = false;
-    final ok = list.where((s) => (s.ping ?? -1) > 0).toList()
+    notifyListeners();
+  }
+
+  Future<String?> pickFastest() async {
+    if (testing) return null;
+    await testAll();
+    final ok = servers.where((s) => (s.ping ?? -1) > 0).toList()
       ..sort((a, b) => a.ping!.compareTo(b.ping!));
-    final best = ok.isEmpty ? -1 : servers.indexOf(ok.first);
-    if (best >= 0) {
-      await select(best);
-    } else {
-      notifyListeners();
-    }
+    if (ok.isEmpty) return 'Ping ရတဲ့ server မရှိပါ';
+    return select(servers.indexOf(ok.first));
   }
 }
