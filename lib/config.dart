@@ -74,6 +74,50 @@ const _privateIps = [
 
 final _isIp = RegExp(r'^(\d{1,3}(\.\d{1,3}){3}|[0-9a-fA-F:]*:[0-9a-fA-F:]+)(/\d+)?$');
 
+/// Experimental: DNS goes through the VPN. With [tcp] the core answers the
+/// phone's queries itself over TCP; otherwise the UDP packets are just proxied.
+void _dnsThroughVpn(Map<String, dynamic> map, List<dynamic> outbounds,
+    List<Map<String, dynamic>> rules, List<String> custom,
+    {required bool tcp}) {
+  final settings = (outbounds.first as Map)['settings'] as Map;
+  final list = settings['vnext'] ?? settings['servers'];
+  final first = list is List && list.isNotEmpty ? list.first as Map : settings;
+  final host = first['address'];
+  final servers = custom.isEmpty ? const ['8.8.8.8', '8.8.4.4'] : custom;
+
+  map['dns'] = {
+    'servers': [
+      // The proxy server's own name must be looked up outside the proxy,
+      // or connecting would wait on itself.
+      if (host is String && !_isIp.hasMatch(host))
+        {
+          'address': 'localhost',
+          'domains': ['full:$host'],
+          'skipFallback': true,
+        },
+      for (final d in servers)
+        tcp && _isIp.hasMatch(d) && !d.contains(':') ? 'tcp://$d' : d,
+    ],
+  };
+  if (tcp) {
+    outbounds.add({'tag': 'dns-out', 'protocol': 'dns'});
+    rules.add({
+      'type': 'field',
+      'inboundTag': ['tun'], // the inbound the Android plugin adds
+      'port': '53',
+      'outboundTag': 'dns-out',
+    });
+  }
+  // Never matches. The plugin looks for a "direct" rule on port 853 and,
+  // finding none, adds rules that send all DNS around the VPN.
+  rules.add({
+    'type': 'field',
+    'inboundTag': ['unused'],
+    'port': '853',
+    'outboundTag': 'direct',
+  });
+}
+
 /// Applies the user's settings to a config.
 String applySettings(String config, Settings s) {
   final map = jsonDecode(config) as Map<String, dynamic>;
@@ -130,10 +174,15 @@ String applySettings(String config, Settings s) {
     }
   }
 
-  final dns = splitList(s.dns);
-  if (dns.isNotEmpty) map['dns'] = {'servers': dns};
-
   final rules = <Map<String, dynamic>>[];
+  final dns = splitList(s.dns);
+  if (s.dnsTest == 'off') {
+    if (dns.isNotEmpty) map['dns'] = {'servers': dns};
+  } else {
+    _dnsThroughVpn(map, outbounds, rules, dns, tcp: s.dnsTest == 'tcp');
+    // So the Logs page has something to show while testing.
+    map['log'] = {'loglevel': 'info'};
+  }
   void rule(String list, String tag) {
     final items = splitList(list);
     final ips = items.where(_isIp.hasMatch).toList();

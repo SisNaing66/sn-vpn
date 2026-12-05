@@ -162,6 +162,17 @@ class SettingsTab extends StatelessWidget {
               {'auto': 'Auto', 'ipv4': 'IPv4', 'ipv6': 'IPv6'},
               (v) => s.ipType = v,
               tunnel: true),
+          choice(
+              context,
+              tr('DNS စမ်းသပ်ချက်', 'DNS test'),
+              s.dnsTest,
+              {
+                'off': tr('ပိတ် (ပုံမှန်)', 'Off (normal)'),
+                'udp': tr('နည်း A', 'Method A'),
+                'tcp': tr('နည်း B', 'Method B'),
+              },
+              (v) => s.dnsTest = v,
+              tunnel: true),
           link(
               context,
               Icons.dns_outlined,

@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:installed_apps/app_info.dart';
 import 'package:installed_apps/installed_apps.dart';
 
 import '../i18n.dart';
+import '../redact.dart';
 import '../store.dart';
 import 'theme.dart';
 
@@ -202,6 +204,21 @@ class _LogsPageState extends State<LogsPage> {
         appBar: AppBar(
           title: const Text('Logs'),
           actions: [
+            IconButton(
+              tooltip: tr('Copy (လိပ်စာ ဖျောက်ပြီး)', 'Copy (addresses hidden)'),
+              icon: const Icon(Icons.copy),
+              onPressed: () async {
+                final lines = await widget.store.v2ray.getLogs();
+                final last = lines.length > 150
+                    ? lines.sublist(lines.length - 150)
+                    : lines;
+                await Clipboard.setData(
+                    ClipboardData(text: redact(last.join('\n'))));
+                if (context.mounted) {
+                  toast(context, tr('Copy ကူးပြီးပါပြီ', 'Copied'));
+                }
+              },
+            ),
             IconButton(
               tooltip: tr('ရှင်းမယ်', 'Clear'),
               icon: const Icon(Icons.delete_outline),
