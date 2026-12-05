@@ -6,9 +6,55 @@ import 'settings.dart';
 import 'wireguard.dart';
 
 /// Xray JSON for any supported link. Throws if the link is invalid.
-String configFor(String link) => isWireGuardLink(link)
-    ? wireGuardConfig(link)
-    : V2ray.parseFromURL(link).getFullConfiguration();
+String configFor(String link) {
+  if (isWireGuardLink(link)) return wireGuardConfig(link);
+  final config = V2ray.parseFromURL(link).getFullConfiguration();
+  return link.toLowerCase().startsWith('hy')
+      ? _fixHysteria(config, Uri.parse(link))
+      : config;
+}
+
+/// Adds what the plugin's Hysteria parser leaves out.
+String _fixHysteria(String config, Uri uri) {
+  final map = jsonDecode(config) as Map<String, dynamic>;
+  final proxy = (map['outbounds'] as List).first as Map<String, dynamic>;
+  final settings = proxy['settings'] as Map<String, dynamic>;
+  final stream = proxy['streamSettings'] as Map<String, dynamic>;
+  final query = uri.queryParameters;
+
+  final tls = Map<String, dynamic>.from(
+      stream['tlsSettings'] as Map? ?? <String, dynamic>{});
+  tls['alpn'] = splitList(query['alpn'] ?? 'h3');
+  stream['tlsSettings'] = tls;
+
+  final mask = Map<String, dynamic>.from(
+      stream['finalmask'] as Map? ?? <String, dynamic>{});
+  final password = query['obfs-password'] ?? '';
+  if (query['obfs'] == 'salamander' && password.isNotEmpty) {
+    final udp = List<dynamic>.from(mask['udp'] as List? ?? []);
+    if (!udp.any((m) => m is Map && m['type'] == 'salamander')) {
+      udp.add({
+        'type': 'salamander',
+        'settings': {'password': password},
+      });
+    }
+    mask['udp'] = udp;
+  }
+  final ports = query['mport'] ?? '';
+  if (ports.isNotEmpty) {
+    final quic = Map<String, dynamic>.from(
+        mask['quicParams'] as Map? ?? <String, dynamic>{});
+    quic.putIfAbsent('udpHop', () => {'ports': ports});
+    mask['quicParams'] = quic;
+  }
+  if (mask.isNotEmpty) stream['finalmask'] = mask;
+
+  // Xray ignores this; the Android plugin needs it to accept the config.
+  settings['servers'] = [
+    {'address': settings['address'], 'port': settings['port']}
+  ];
+  return jsonEncode(map);
+}
 
 List<String> splitList(String text) => text
     .split(RegExp(r'[\s,]+'))

@@ -48,6 +48,18 @@ void main() {
     expect(c['inbounds'][1]['port'], 10808);
   });
 
+  test('hysteria2 keeps obfs, port hopping and a server address', () {
+    final c = jsonDecode(configFor(
+            'hysteria2://pw@a.com:443?sni=a.com&obfs=salamander&obfs-password=s3&mport=20000-30000#x'))
+        as Map;
+    final out = c['outbounds'][0];
+    final stream = out['streamSettings'];
+    expect(stream['finalmask']['udp'][0]['settings']['password'], 's3');
+    expect(stream['finalmask']['quicParams']['udpHop']['ports'], '20000-30000');
+    expect(stream['tlsSettings']['alpn'], ['h3']);
+    expect(out['settings']['servers'][0], {'address': 'a.com', 'port': 443});
+  });
+
   test('data saved by version 1.1 still loads', () {
     final store = AppStore()
       ..load({
