@@ -7,6 +7,7 @@ import 'home_tab.dart';
 import 'servers_tab.dart';
 import 'settings_tab.dart';
 import 'theme.dart';
+import 'update_dialog.dart';
 
 class Shell extends StatefulWidget {
   const Shell(this.store, {super.key});
@@ -18,16 +19,29 @@ class Shell extends StatefulWidget {
 
 class _ShellState extends State<Shell> with WidgetsBindingObserver {
   int tab = 0;
+  int offered = 0; // update build already shown
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.store.addListener(_offerUpdate);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _offerUpdate());
+  }
+
+  /// Shows a newly found update once.
+  void _offerUpdate() {
+    final update = widget.store.update;
+    if (!mounted || update == null || update.build == offered) return;
+    offered = update.build;
+    // The Settings button opens its own dialog.
+    if (tab != 2) showUpdateDialog(context, widget.store, update);
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    widget.store.removeListener(_offerUpdate);
     super.dispose();
   }
 
@@ -35,9 +49,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final store = widget.store;
-    if (state != AppLifecycleState.resumed || !store.settings.autoUpdateSubs) {
-      return;
-    }
+    if (state != AppLifecycleState.resumed) return;
+    store.autoCheckUpdate();
+    if (!store.settings.autoUpdateSubs) return;
     final old = DateTime.now().millisecondsSinceEpoch - 10 * 60 * 1000;
     for (final sub in store.subs.where((s) => s.updated < old).toList()) {
       store.refresh(sub);

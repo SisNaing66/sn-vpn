@@ -10,8 +10,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'config.dart';
 import 'i18n.dart';
+import 'net.dart';
 import 'settings.dart';
 import 'subscription.dart';
+import 'update.dart';
 import 'wireguard.dart';
 
 /// Server host and port taken from an Xray config.
@@ -94,6 +96,9 @@ class AppStore extends ChangeNotifier {
   bool testing = false;
   final refreshing = <String>{};
   SharedPreferences? _prefs;
+  AppUpdate? update;
+  int _checked = 0;
+  Future<bool> Function(List<(String, int)>) reach = canReach;
   final _queue = <Server>[];
   Future<void>? _work;
 
@@ -111,6 +116,27 @@ class AppStore extends ChangeNotifier {
   bool get connected => status.value.state == 'CONNECTED';
   bool get active => status.value.state != 'DISCONNECTED';
 
+  /// The local HTTP proxy, usable only while connected.
+  int? get proxyPort => connected ? settings.socksPort + 1 : null;
+
+  /// Looks for a newer APK. Throws when the release can't be reached.
+  Future<AppUpdate?> checkUpdate() async {
+    final found = await fetchUpdate(proxyPort: proxyPort);
+    _checked = DateTime.now().millisecondsSinceEpoch;
+    update = found;
+    notifyListeners();
+    return found;
+  }
+
+  /// Quiet check, at most once every six hours.
+  Future<void> autoCheckUpdate() async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (now - _checked < 6 * 60 * 60 * 1000) return;
+    try {
+      await checkUpdate();
+    } catch (_) {}
+  }
+
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
     _prefs = prefs;
@@ -123,6 +149,7 @@ class AppStore extends ChangeNotifier {
     );
     // Ask now, so this dialog never overlaps the VPN permission dialog.
     await Permission.notification.request();
+    unawaited(autoCheckUpdate());
     if (settings.autoUpdateSubs) await refreshAll();
     if (settings.autoConnect && !active && current != null) await toggle();
   }
@@ -350,6 +377,10 @@ class AppStore extends ChangeNotifier {
     connecting = true;
     notifyListeners();
     try {
+      if (!restart && !await reach([..._endpoint(server), ...probes])) {
+        return tr('အင်တာနက် မရှိပါ။ Wi-Fi / Mobile data ကို စစ်ပါ',
+            'No internet. Check Wi-Fi or mobile data');
+      }
       if (restart) {
         await v2ray.stopV2Ray();
         // Starting before the old service has fully stopped does nothing.
@@ -380,6 +411,17 @@ class AppStore extends ChangeNotifier {
     } finally {
       connecting = false;
       notifyListeners();
+    }
+  }
+
+  /// The server's address, when it can be probed over TCP.
+  List<(String, int)> _endpoint(Server server) {
+    if (isWireGuardLink(server.link) || server.link.startsWith('hy')) return [];
+    try {
+      final end = endpointOf(configFor(server.link));
+      return end == null ? [] : [end];
+    } catch (_) {
+      return [];
     }
   }
 

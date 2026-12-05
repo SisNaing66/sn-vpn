@@ -6,6 +6,7 @@ class Settings {
   String testUrl = 'https://google.com/generate_204';
   bool autoUpdateSubs = true;
   bool autoConnect = false;
+  bool blockQuic = true;
   bool fragment = false;
   String fragLength = '100-200';
   String fragInterval = '10-20';
@@ -28,6 +29,7 @@ class Settings {
         'testUrl': testUrl,
         'autoUpdateSubs': autoUpdateSubs,
         'autoConnect': autoConnect,
+        'blockQuic': blockQuic,
         'fragment': fragment,
         'fragLength': fragLength,
         'fragInterval': fragInterval,
@@ -53,6 +55,7 @@ class Settings {
     s.testUrl = read('testUrl', s.testUrl);
     s.autoUpdateSubs = read('autoUpdateSubs', s.autoUpdateSubs);
     s.autoConnect = read('autoConnect', s.autoConnect);
+    s.blockQuic = read('blockQuic', s.blockQuic);
     s.fragment = read('fragment', s.fragment);
     s.fragLength = read('fragLength', s.fragLength);
     s.fragInterval = read('fragInterval', s.fragInterval);

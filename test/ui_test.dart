@@ -1,12 +1,15 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sn_vpn/config.dart';
 import 'package:sn_vpn/main.dart';
+import 'package:sn_vpn/net.dart';
 import 'package:sn_vpn/settings.dart';
 import 'package:sn_vpn/store.dart';
 import 'package:sn_vpn/subscription.dart';
+import 'package:sn_vpn/update.dart';
 
 const link =
     'vless://id@example.com:443?type=ws&security=tls#A%20very%20long%20server%20name%20Singapore';
@@ -58,6 +61,45 @@ void main() {
     expect(stream['finalmask']['quicParams']['udpHop']['ports'], '20000-30000');
     expect(stream['tlsSettings']['alpn'], ['h3']);
     expect(out['settings']['servers'][0], {'address': 'a.com', 'port': 443});
+  });
+
+  test('QUIC is blocked only for TCP based servers', () {
+    bool blocks(String link, Settings s) =>
+        (jsonDecode(applySettings(configFor(link), s))['routing']['rules']
+                as List)
+            .any((r) => r['network'] == 'udp' && r['port'] == '443');
+    expect(blocks(link, Settings()), true);
+    expect(blocks(link, Settings()..blockQuic = false), false);
+    expect(blocks('hysteria2://pw@a.com:443?sni=a.com#x', Settings()), false);
+  });
+
+  test('reachability needs one target to answer', () async {
+    final server = await ServerSocket.bind('127.0.0.1', 0);
+    final closed = await ServerSocket.bind('127.0.0.1', 0);
+    final dead = ('127.0.0.1', closed.port);
+    await closed.close();
+    expect(await canReach([dead, ('127.0.0.1', server.port)]), true);
+    expect(await canReach([dead]), false);
+    await server.close();
+  });
+
+  test('does not connect without internet', () async {
+    final store = AppStore()
+      ..servers = [Server(link)]
+      ..reach = (_) async => false;
+    expect(await store.toggle(), isNotNull);
+    expect(store.connecting, false);
+  });
+
+  test('update is offered only for a newer build', () {
+    const body = '{"version":"9.0.0","build":99,"notes":"n"}';
+    expect(parseUpdate(body)?.version, '9.0.0');
+    expect(parseUpdate(body, current: 99), null);
+  });
+
+  test('version constants match pubspec', () {
+    expect(File('pubspec.yaml').readAsStringSync(),
+        contains('version: $appVersion+$appBuild'));
   });
 
   test('data saved by version 1.1 still loads', () {

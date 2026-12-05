@@ -23,7 +23,7 @@ jobs:
           rm -f test/widget_test.dart
           m=android/app/src/main/AndroidManifest.xml
           sed -i 's/android:label="sn_vpn"/android:label="SN VPN"/' $m
-          sed -i '/<application/i\    <uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>' $m
+          sed -i '/<application/i\    <uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>' $m
           printf '\nandroid {\n    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n}\n' >> android/app/build.gradle.kts
           cp -r icons/res/. android/app/src/main/res/
       - run: flutter pub get
@@ -51,9 +51,21 @@ jobs:
       - name: Publish to latest release
         env:
           GH_TOKEN: ${{ github.token }}
+          SIGNED: ${{ secrets.SNVPN_KEYSTORE != '' && 'yes' || '' }}
         run: |
           out=build/app/outputs/flutter-apk
           cp $out/app-arm64-v8a-release.apk SN-VPN-arm64.apk
           cp $out/app-armeabi-v7a-release.apk SN-VPN-armv7.apk
           gh release view latest >/dev/null 2>&1 || gh release create latest --title "SN VPN" --notes "Latest build"
           gh release upload latest SN-VPN-arm64.apk SN-VPN-armv7.apk --clobber
+          # Uploaded last, so apps never see a version before its APK is there.
+          # Skipped without the permanent key: such an APK can't update anything.
+          if [ -n "$SIGNED" ]; then
+            python3 - <<'PY'
+          import json, re
+          version, build = re.search(r'^version: (\S+)\+(\d+)', open('pubspec.yaml').read(), re.M).groups()
+          json.dump({'version': version, 'build': int(build), 'notes': open('release_notes.txt', encoding='utf-8').read().strip()},
+                    open('version.json', 'w', encoding='utf-8'), ensure_ascii=False)
+          PY
+            gh release upload latest version.json --clobber
+          fi

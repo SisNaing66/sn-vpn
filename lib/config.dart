@@ -154,6 +154,16 @@ String applySettings(String config, Settings s) {
   if (s.bypassLan) {
     rules.add({'type': 'field', 'ip': _privateIps, 'outboundTag': 'direct'});
   }
+  // QUIC (UDP 443) is slow when carried over a TCP proxy, so refuse it and
+  // let apps fall back to TCP. Hysteria and WireGuard carry UDP natively.
+  if (s.blockQuic && tcpBased) {
+    rules.add({
+      'type': 'field',
+      'network': 'udp',
+      'port': '443',
+      'outboundTag': 'blackhole',
+    });
+  }
   if (!outbounds.any((o) => o['tag'] == 'blackhole')) {
     outbounds.add({'tag': 'blackhole', 'protocol': 'blackhole'});
   }

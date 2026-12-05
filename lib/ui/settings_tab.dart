@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../i18n.dart';
 import '../store.dart';
+import '../update.dart';
 import 'pages.dart';
 import 'theme.dart';
+import 'update_dialog.dart';
 
 class SettingsTab extends StatelessWidget {
   const SettingsTab(this.store, {super.key});
@@ -123,6 +125,11 @@ class SettingsTab extends StatelessWidget {
               () => open(context, AppsPage(store)),
               value: tr('VPN မသုံးမယ့် app ${s.bypassApps.length} ခု',
                   '${s.bypassApps.length} app(s) skip the VPN')),
+          toggle(context, tr('QUIC ပိတ်', 'Block QUIC'), s.blockQuic,
+              (v) => s.blockQuic = v,
+              tunnel: true,
+              hint: tr('FB / YouTube လေးရင် ဖွင့်ထားပါ',
+                  'Keep on if Facebook or YouTube lag')),
           toggle(context, 'Fragment', s.fragment, (v) => s.fragment = v,
               tunnel: true, hint: 'TLS / Reality'),
           if (s.fragment)
@@ -214,6 +221,26 @@ class SettingsTab extends StatelessWidget {
               value: s.testUrl),
         ]),
         section(context, tr('အခြား', 'Other'), [
+          link(context, Icons.system_update,
+              tr('Update စစ်မယ်', 'Check for update'), () async {
+            try {
+              final found = await store.checkUpdate();
+              if (!context.mounted) return;
+              if (found == null) {
+                toast(
+                    context,
+                    tr('နောက်ဆုံး version ဖြစ်ပါတယ်',
+                        'You have the latest version'));
+              } else {
+                await showUpdateDialog(context, store, found);
+              }
+            } catch (_) {
+              if (context.mounted) {
+                toast(context,
+                    tr('Update စစ်လို့ မရပါ', 'Could not check for updates'));
+              }
+            }
+          }, value: store.update == null ? null : 'v${store.update!.version}'),
           toggle(
               context,
               tr('App ဖွင့်တာနဲ့ ချိတ်', 'Connect when the app opens'),
@@ -241,7 +268,7 @@ class SettingsTab extends StatelessWidget {
           }),
         ]),
         const SizedBox(height: 20),
-        Text('SN VPN 1.3.0',
+        Text('SN VPN $appVersion',
             textAlign: TextAlign.center,
             style: TextStyle(color: context.muted)),
       ],
