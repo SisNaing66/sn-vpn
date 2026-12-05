@@ -47,7 +47,10 @@ void main() {
     expect(c['outbounds'][0]['mux']['enabled'], true);
     expect(c['outbounds'][0]['streamSettings']['sockopt']['dialerProxy'],
         'fragment');
-    expect(c['routing']['rules'][0]['domain'], ['domain:ads.com']);
+    expect(
+        (c['routing']['rules'] as List)
+            .firstWhere((r) => r['domain'] != null)['domain'],
+        ['domain:ads.com']);
     expect(c['inbounds'][1]['port'], 10808);
   });
 
@@ -61,6 +64,33 @@ void main() {
     expect(stream['finalmask']['quicParams']['udpHop']['ports'], '20000-30000');
     expect(stream['tlsSettings']['alpn'], ['h3']);
     expect(out['settings']['servers'][0], {'address': 'a.com', 'port': 443});
+  });
+
+  test('DNS goes through the proxy unless switched off', () {
+    final c = jsonDecode(applySettings(configFor(link), Settings())) as Map;
+    final servers = c['dns']['servers'] as List;
+    expect(servers.first['domains'], ['full:example.com']);
+    expect(servers.sublist(1), ['tcp://8.8.8.8', 'tcp://1.1.1.1']);
+    expect(c['outbounds'][0]['protocol'], 'vless');
+    expect((c['outbounds'] as List).any((o) => o['protocol'] == 'dns'), true);
+    final rules = c['routing']['rules'] as List;
+    expect(rules.first['outboundTag'], 'dns-out');
+    // What the plugin checks before adding its DNS-direct rules.
+    expect(
+        rules.any((r) =>
+            r['outboundTag'] == 'direct' && '${r['port']}'.contains('853')),
+        true);
+
+    final ip = jsonDecode(applySettings(
+        configFor('vless://id@1.2.3.4:443?security=tls#x'),
+        Settings()..dns = '9.9.9.9, https://dns.google/dns-query')) as Map;
+    expect(ip['dns']['servers'],
+        ['tcp://9.9.9.9', 'https://dns.google/dns-query']);
+
+    final off = jsonDecode(
+        applySettings(configFor(link), Settings()..proxyDns = false)) as Map;
+    expect((off['outbounds'] as List).any((o) => o['protocol'] == 'dns'), false);
+    expect(off['dns']['servers'], ['8.8.8.8', '8.8.4.4']);
   });
 
   test('QUIC is blocked only for TCP based servers', () {

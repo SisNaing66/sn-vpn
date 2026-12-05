@@ -1,1 +1,2 @@
-• App ထဲကနေ update လုပ်တာ စမ်းသပ်ဖို့ version ပါ
+• DNS ကို VPN ထဲက သွားအောင် ပြင်ထားပါတယ်
+• Website မပွင့်ရင် Settings → "DNS ကို VPN ဖြတ်" ကို ပိတ်ပါ
