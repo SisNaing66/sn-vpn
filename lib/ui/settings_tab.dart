@@ -241,7 +241,7 @@ class SettingsTab extends StatelessWidget {
           }),
         ]),
         const SizedBox(height: 20),
-        Text('SN VPN 1.2.1',
+        Text('SN VPN 1.3.0',
             textAlign: TextAlign.center,
             style: TextStyle(color: context.muted)),
       ],

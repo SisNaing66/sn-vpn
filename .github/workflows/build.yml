@@ -25,9 +25,7 @@ jobs:
           sed -i 's/android:label="sn_vpn"/android:label="SN VPN"/' $m
           sed -i '/<application/i\    <uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>' $m
           printf '\nandroid {\n    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n}\n' >> android/app/build.gradle.kts
-          for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
-            cp icons/$d.png android/app/src/main/res/mipmap-$d/ic_launcher.png
-          done
+          cp -r icons/res/. android/app/src/main/res/
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - run: flutter test

@@ -118,8 +118,8 @@ class AppStore extends ChangeNotifier {
     if (raw != null) load(jsonDecode(raw) as Map<String, dynamic>);
     notifyListeners();
     await v2ray.initialize(
-      notificationIconResourceType: 'mipmap',
-      notificationIconResourceName: 'ic_launcher',
+      notificationIconResourceType: 'drawable',
+      notificationIconResourceName: 'ic_stat',
     );
     // Ask now, so this dialog never overlaps the VPN permission dialog.
     await Permission.notification.request();
