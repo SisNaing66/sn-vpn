@@ -86,7 +86,41 @@ class Server {
 
 class AppStore extends ChangeNotifier {
   final status = ValueNotifier<V2RayStatus>(V2RayStatus());
-  late final V2ray v2ray = V2ray(onStatusChanged: (s) => status.value = s);
+  late final V2ray v2ray = V2ray(onStatusChanged: onStatus);
+  Future<bool?> Function() tunnelUp = hasTunnel;
+  bool _tunSeen = false; // this phone can show us the VPN interface
+  bool _lost = false; // the VPN was taken away from us
+  int _misses = 0;
+
+  void onStatus(V2RayStatus s) => status.value = _lost ? V2RayStatus() : s;
+
+  /// The plugin keeps reporting "connected" after another VPN app takes over,
+  /// so look for our own interface.
+  Future<void> checkTunnel() async {
+    if (connecting || (!connected && !_lost)) {
+      _misses = 0;
+      return;
+    }
+    final up = await tunnelUp();
+    if (up == true) {
+      if (!_tunSeen) await _prefs?.setBool('tunSeen', true);
+      _tunSeen = true;
+      _lost = false;
+      _misses = 0;
+      return;
+    }
+    // Never judge by an interface we have not once been able to see.
+    if (up == null || _lost || !_tunSeen || connecting || !connected) return;
+    if (++_misses < 2) return;
+    _misses = 0;
+    _lost = true;
+    status.value = V2RayStatus();
+    notifyListeners();
+    try {
+      await v2ray.stopV2Ray();
+    } catch (_) {}
+  }
+
 
   Settings settings = Settings();
   List<Server> servers = [];
@@ -150,6 +184,8 @@ class AppStore extends ChangeNotifier {
     // Ask now, so this dialog never overlaps the VPN permission dialog.
     await Permission.notification.request();
     unawaited(autoCheckUpdate());
+    _tunSeen = _prefs?.getBool('tunSeen') ?? false;
+    Timer.periodic(const Duration(seconds: 2), (_) => checkTunnel());
     if (settings.autoUpdateSubs) await refreshAll();
     if (settings.autoConnect && !active && current != null) await toggle();
   }
@@ -381,6 +417,8 @@ class AppStore extends ChangeNotifier {
         return tr('အင်တာနက် မရှိပါ။ Wi-Fi / Mobile data ကို စစ်ပါ',
             'No internet. Check Wi-Fi or mobile data');
       }
+      _lost = false;
+      _misses = 0;
       if (restart) {
         await v2ray.stopV2Ray();
         // Starting before the old service has fully stopped does nothing.

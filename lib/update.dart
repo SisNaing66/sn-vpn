@@ -4,8 +4,8 @@ import 'dart:ffi';
 import 'dart:io';
 
 /// Keep in step with `version:` in pubspec.yaml (a test checks this).
-const appVersion = '1.6.0';
-const appBuild = 12;
+const appVersion = '1.7.0';
+const appBuild = 13;
 
 const _release =
     'https://github.com/SisNaing66/sn-vpn/releases/download/latest';

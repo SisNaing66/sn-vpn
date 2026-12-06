@@ -104,12 +104,12 @@ class HomeTab extends StatelessWidget {
         Glass(
           child: Row(
             children: [
-              speed(context, Icons.south_rounded, context.good, 'Download',
-                  on ? s.downloadSpeed : 0),
+              traffic(context, Icons.south_rounded, context.good, 'Download',
+                  on ? s.download : 0, on ? s.downloadSpeed : 0),
               Container(width: 1, height: 40, color: context.soft),
               const SizedBox(width: 16),
-              speed(context, Icons.north_rounded, violet, 'Upload',
-                  on ? s.uploadSpeed : 0),
+              traffic(context, Icons.north_rounded, violet, 'Upload',
+                  on ? s.upload : 0, on ? s.uploadSpeed : 0),
             ],
           ),
         ),
@@ -121,8 +121,9 @@ class HomeTab extends StatelessWidget {
     );
   }
 
-  Widget speed(BuildContext context, IconData icon, Color color, String label,
-          int value) =>
+  /// Data used since connecting, with the current speed under it.
+  Widget traffic(BuildContext context, IconData icon, Color color,
+          String label, int total, int speed) =>
       Expanded(
         child: Row(
           children: [
@@ -135,10 +136,12 @@ class HomeTab extends StatelessWidget {
                   Text(label,
                       style: TextStyle(color: context.muted, fontSize: 12)),
                   FittedBox(
-                    child: Text('${size(value)}/s',
+                    child: Text(size(total),
                         style: const TextStyle(
                             fontSize: 18, fontWeight: FontWeight.w700)),
                   ),
+                  Text('${size(speed)}/s',
+                      style: TextStyle(color: context.muted, fontSize: 12)),
                 ],
               ),
             ),

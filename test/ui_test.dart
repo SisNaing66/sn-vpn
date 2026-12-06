@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_v2ray_client/flutter_v2ray.dart';
 import 'package:sn_vpn/config.dart';
 import 'package:sn_vpn/main.dart';
 import 'package:sn_vpn/net.dart';
@@ -126,6 +127,40 @@ void main() {
     expect(await canReach([dead, ('127.0.0.1', server.port)]), true);
     expect(await canReach([dead]), false);
     await server.close();
+  });
+
+  test('shows disconnected once our VPN interface is gone', () async {
+    bool? up;
+    final store = AppStore()..tunnelUp = () async => up;
+    void report() =>
+        store.onStatus(V2RayStatus(state: 'CONNECTED', download: 5));
+    report();
+
+    // Never seen the interface: don't trust its absence.
+    up = false;
+    await store.checkTunnel();
+    await store.checkTunnel();
+    expect(store.connected, true);
+
+    up = true;
+    await store.checkTunnel();
+    up = null; // can't tell
+    await store.checkTunnel();
+    await store.checkTunnel();
+    expect(store.connected, true);
+
+    up = false;
+    await store.checkTunnel();
+    expect(store.connected, true); // one miss is not enough
+    await store.checkTunnel();
+    expect(store.connected, false);
+    report(); // stale broadcasts are ignored
+    expect(store.connected, false);
+
+    up = true;
+    await store.checkTunnel();
+    report();
+    expect(store.connected, true);
   });
 
   test('does not connect without internet', () async {
