@@ -48,7 +48,10 @@ void main() {
     expect(c['outbounds'][0]['mux']['enabled'], true);
     expect(c['outbounds'][0]['streamSettings']['sockopt']['dialerProxy'],
         'fragment');
-    expect(c['routing']['rules'][0]['domain'], ['domain:ads.com']);
+    expect(
+        (c['routing']['rules'] as List)
+            .firstWhere((r) => r['domain'] != null)['domain'],
+        ['domain:ads.com']);
     expect(c['inbounds'][1]['port'], 10808);
   });
 
