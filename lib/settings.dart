@@ -7,8 +7,7 @@ class Settings {
   bool autoUpdateSubs = true;
   bool autoConnect = false;
   bool blockQuic = true;
-  /// 'off', or an experimental way of sending DNS through the VPN.
-  String dnsTest = 'off';
+  bool vpnDns = true;
   bool fragment = false;
   String fragLength = '100-200';
   String fragInterval = '10-20';
@@ -32,7 +31,7 @@ class Settings {
         'autoUpdateSubs': autoUpdateSubs,
         'autoConnect': autoConnect,
         'blockQuic': blockQuic,
-        'dnsTest': dnsTest,
+        'vpnDns': vpnDns,
         'fragment': fragment,
         'fragLength': fragLength,
         'fragInterval': fragInterval,
@@ -59,7 +58,7 @@ class Settings {
     s.autoUpdateSubs = read('autoUpdateSubs', s.autoUpdateSubs);
     s.autoConnect = read('autoConnect', s.autoConnect);
     s.blockQuic = read('blockQuic', s.blockQuic);
-    s.dnsTest = read('dnsTest', s.dnsTest);
+    s.vpnDns = read('vpnDns', s.vpnDns);
     s.fragment = read('fragment', s.fragment);
     s.fragLength = read('fragLength', s.fragLength);
     s.fragInterval = read('fragInterval', s.fragInterval);

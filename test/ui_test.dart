@@ -64,32 +64,29 @@ void main() {
     expect(out['settings']['servers'][0], {'address': 'a.com', 'port': 443});
   });
 
-  test('DNS handling changes only when a test method is chosen', () {
-    Map build(String mode) => jsonDecode(applySettings(
-        configFor(link), Settings()..dnsTest = mode)) as Map;
+  test('DNS goes through the VPN unless switched off', () {
+    Map build(Settings s, [String l = link]) =>
+        jsonDecode(applySettings(configFor(l), s)) as Map;
     bool skipsPluginRules(Map c) => (c['routing']['rules'] as List).any((r) =>
         r['outboundTag'] == 'direct' && '${r['port']}'.contains('853'));
-    bool hasDnsOut(Map c) =>
-        (c['outbounds'] as List).any((o) => o['protocol'] == 'dns');
 
-    expect(Settings().dnsTest, 'off');
-    final off = build('off');
+    final on = build(Settings());
+    expect(on['dns']['servers'].first['domains'], ['full:example.com']);
+    expect(on['dns']['servers'].sublist(1), ['8.8.8.8', '8.8.4.4']);
+    expect(on['log']['loglevel'], 'error');
+    expect(skipsPluginRules(on), true);
+
+    final ip = build(Settings()..dns = '9.9.9.9',
+        'vless://id@1.2.3.4:443?security=tls#x');
+    expect(ip['dns']['servers'], ['9.9.9.9']);
+
+    final off = build(Settings()..vpnDns = false);
     expect(off['dns']['servers'], ['8.8.8.8', '8.8.4.4']);
-    expect(off['log']['loglevel'], 'error');
     expect(skipsPluginRules(off), false);
-    expect(hasDnsOut(off), false);
 
-    final udp = build('udp');
-    expect(udp['dns']['servers'].first['domains'], ['full:example.com']);
-    expect(udp['dns']['servers'].sublist(1), ['8.8.8.8', '8.8.4.4']);
-    expect(skipsPluginRules(udp), true);
-    expect(hasDnsOut(udp), false);
-
-    final tcp = build('tcp');
-    expect(tcp['dns']['servers'].sublist(1),
-        ['tcp://8.8.8.8', 'tcp://8.8.4.4']);
-    expect(hasDnsOut(tcp), true);
-    expect(skipsPluginRules(tcp), true);
+    // A value saved by the 1.5 test builds doesn't decide this.
+    expect(
+        Settings.fromJson({'dnsTest': 'off', 'proxyDns': false}).vpnDns, true);
   });
 
   test('shared logs hide keys and addresses', () {
@@ -98,6 +95,14 @@ void main() {
         'vless://abc@host.net:443 proxy/dns app/dns');
     expect(out,
         'dial <domain>:443 (<ip>) id <id> dns 8.8.8.8 <link> proxy/dns app/dns');
+  });
+
+  test('shared logs hide IPv6 but keep clock times', () {
+    expect(
+        redact('12-06 06:37:22.696 to tcp:[2404:6800:4003:c24::5f]:443 '
+            'from [fd00:1:fd00:1:fd00:1:fd00:1]:47562 [2001:db8::]:443 app/dns'),
+        '12-06 06:37:22.696 to tcp:[<ipv6>]:443 '
+        'from [<ipv6>]:47562 [<ipv6>]:443 app/dns');
   });
 
   test('QUIC is blocked only for TCP based servers', () {
